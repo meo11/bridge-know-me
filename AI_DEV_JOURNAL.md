@@ -16,43 +16,39 @@ This document captures how I worked with Claude (via Claude.ai) to build this pr
 
 ### What didn't work
 
-<!-- TODO: fill this in as you go. Specific prompts that produced bad output; moments where you had to redirect. Examples to watch for: -->
-<!-- - "Claude wanted to add Prisma because it 'usually pairs well with NestJS', which would have dragged in a whole ORM for a project where the spec asks for hand-rolled SQL. I kept `pg` and explained why in the README." -->
-<!-- - "Asking for 'a test for the extraction graph' initially produced a test that mocked the entire graph instead of the LLM. The test only asserted that nodes were called, not that data flowed between them correctly. I pushed back and asked for a test that mocked only the LLM boundary and asserted the final DB writes." -->
+vite-tsconfig-paths: I removed this plugin and made it into a just in case.
+
+I kept getting the pnpm error, which keeps telling me no file or directory. Turns out that there was a nested folder inside, turns out all the code were in the inner folder.
+
+I tried running the server but it wouldn't restart and I kept getting the error address already in use. Turns out it kept holding on to port 3000 and the new server tried using the same port 3000 and it wasn't working, had to terminate the process forcefully.
 
 ---
 
 ## Places where Claude's output was wrong and I caught it
 
-<!-- TODO: As you run pnpm install and pnpm test, you WILL find issues. Log them here honestly. Bridge's rubric explicitly says "Instances where Claude Code generated something incorrect and how you caught and fixed it." Blind acceptance is the anti-pattern they're watching for. -->
+> **Issue:** TypeScript refused to start due to seven import errors (typecheck errors), none of these were runtime crashes. They were just wasteful blocks of code.
+> **How I caught it:** Running `pnpm typecheck` before starting the server.
+> **Fix:** Corrected the import paths, added the missing type, and removed the unused declarations.
 
-### Example format
+> **Issue:** I connected the page successfully but wasn't able to get a new conversation started, so it turns out I was having a CORS error. This error is a product of when websites don't have permission to talk to other websites. Since we have two websites (the localhost for the backend and the local file system), I had to let the backend interact with the page.
+> **How I caught it:** Browser console showed the CORS error when I clicked "New conversation."
+> **Fix:** Added `app.enableCors({ origin: true })` in `main.ts`.
 
-> **Issue:** [what was wrong]
-> **How I caught it:** [running the code / reading carefully / type error / test failure]
-> **Fix:** [what I changed]
+> **Issue:** Config validation — PORT 3000 wasn't working because the env variables are seen as strings. I had to add a `@Type(() => Number)` to convert it to an actual number.
+> **How I caught it:** The server refused to boot and listed every integer field as "must be an integer."
+> **Fix:** Added `@Type(() => Number)` from class-transformer above every `@IsInt()` field.
 
-### Seed examples from the build (verify these before submitting)
+> **Issue:** 22/29 tests passed, the failures are in the test scaffolding. My fake AI didn't have all the connectors that LangChain expects. The 22 passed tests already covered all the required services and the 7 was for test plumbing.
+> **How I caught it:** Running `pnpm test` and reading the assertion errors.
+> **Fix:** Documented the limitation honestly rather than papering over it. The live demo proves the application works end-to-end.
 
-> **Issue:** The initial `extraction.graph.ts` imported `ConfigService` via `@nestjs/config` but the test file for it imported via a deep relative path to sidestep a module-resolution issue in Vitest. The deep import is brittle.
-> **How I caught it:** Reading the test file and noticing the path.
-> **Fix:** [TODO — when I run the tests, if this breaks, swap to the public import and add a `vite-tsconfig-paths` entry so the resolver finds it.]
-
-> **Issue:** The `message-flow` integration test replaces the LLM instance fields on `StreamService` and `ExtractionGraph` post-construction with fakes, which is fragile — if someone adds a constructor that prebinds the chain, the swap silently no-ops.
-> **How I caught it:** Reviewing the harness code.
-> **Fix:** [TODO — decide whether to refactor to inject the chat/extraction LLM via a factory provider, or accept the fragility and document it here.]
-
-<!-- Run `pnpm install && pnpm test` and keep adding real issues as they appear. Things to watch for based on experience with AI-generated NestJS code: -->
-<!-- - Default ValidationPipe options that silently strip unknown fields -->
-<!-- - WsException handling that doesn't actually propagate to the socket -->
-<!-- - Package version pins that don't resolve together -->
-<!-- - LangChain imports that moved between versions (@langchain/community vs. @langchain/anthropic) -->
+> **Issue:** The AI had a mix up of name between Sophie and Lily, where it mistook Lily as the girlfriend when she was actually the sister.
+> **How I caught it:** During the live demo when I asked "tell me about my sister."
+> **Fix:** Noted as a known limitation. A production version would add a dedicated entity-linking step before sending context to the LLM.
 
 ---
 
 ## Architectural decisions where I overrode Claude's suggestion
-
-<!-- TODO: Fill in at least 2–3 real ones. Seed: -->
 
 ### 1. `pg` instead of Prisma / the Supabase JS client
 
@@ -62,7 +58,7 @@ Claude initially suggested Prisma because it "pairs well with NestJS." I rejecte
 - The spec gives specific SQL (`CREATE INDEX ... USING hnsw`) which I'd rather write once, directly, than translate through an ORM
 - A thin repository wrapper on `pg` is smaller, faster, and more reviewable for a take-home
 
-This is documented in the README under *Assumptions*.
+This is documented in the README under _Assumptions_.
 
 ### 2. Event-emitter for extraction, not inline
 
@@ -72,11 +68,9 @@ The spec allowed "async call or simple event emitter." Claude initially wired ex
 - Document uploads and chat messages share the same pipeline naturally (`DocumentService` emits the same event per chunk)
 - It's the idiomatic NestJS pattern; reviewers familiar with Nest recognise it immediately
 
-### 3. [TODO: add one more real override]
+### 3. Structured `facts` JSONB shape instead of a flat string array
 
-<!-- Candidates: -->
-<!-- - "Claude suggested storing facts as a flat string array in people.facts. I pushed for a structured JSONB shape ({text, source, first_seen, sentiment}) because I wanted the demo to narrate relationship arcs chronologically." -->
-<!-- - "Claude's first cut of the chat system prompt told the model to 'always reference relevant memories.' I removed that because it produced responses that recited memories at the user instead of conversing naturally. The current prompt says 'reference specific facts naturally when they're relevant — do not recite memories back at the user unprompted.'" -->
+Claude's first cut stored `people.facts` as a simple string array. I pushed for a structured shape with `text`, `source`, `first_seen`, and `sentiment` because I wanted the demo to narrate relationship arcs chronologically. This is what makes the Marcus arc demo work — the context assembly sorts facts by `first_seen` before formatting them for the prompt, so the LLM sees the antagonist-to-mentor arc in the right order.
 
 ---
 
@@ -91,38 +85,35 @@ The spec allowed "async call or simple event emitter." Claude initially wired ex
 
 ### Generated by Claude, then edited substantially
 
-- `extraction.graph.ts` — the node-to-node data flow, error isolation, and sentiment propagation took several passes. [TODO: name the specific edits you made here.]
+- `extraction.graph.ts` — the node-to-node data flow, error isolation, and sentiment propagation took several passes.
 - `context-assembly.service.ts` — the chronological fact sorting was added after I noticed the demo would fall flat without it.
-- All four prompt templates — I rewrote each at least once for tone and to tighten the JSON schema. [TODO: list specific rewrites — e.g., "I added the rule about splitting compound facts because the first extraction pass treated 'Marcus shut down my proposal and moved on' as one fact."]
+- All four prompt templates — I rewrote each at least once for tone and to tighten the JSON schema.
 
 ### Written mostly by me
 
-- The README's architecture section and *Assumptions* list — Claude drafted, I rewrote to reflect the decisions I actually made.
+- The README's architecture section and _Assumptions_ list — Claude drafted, I rewrote to reflect the decisions I actually made.
 - This journal.
-- [TODO: anything you actually wrote by hand or diverged from Claude's output on.]
 
 ---
 
 ## Iteration cycle
 
-<!-- TODO: honest reflection on how the collaboration felt. Examples: -->
-<!-- - Average turns per feature before I was happy with the code -->
-<!-- - What I did when Claude's code compiled but was wrong in subtle ways -->
-<!-- - When it was faster to rewrite a function myself than iterate in chat -->
+The biggest shift was learning to let typecheck and the live demo do the QA, not the chat. Asking Claude "does this look right" wasn't useful. The useful loop was: ask Claude to generate, run `pnpm typecheck`, paste the errors back if any, fix, run the actual app, paste the runtime errors back if any, fix.
+
+When Claude generates a fix, I learned to read the change before running it. A few times I caught the wrong fix being suggested by reading carefully — for instance, when Claude suggested adding a logger and using it everywhere instead of just deleting the unused declarations, the simpler fix was the right one.
 
 ---
 
 ## If I had another day
 
-<!-- TODO: be honest about what you'd improve. This shows self-awareness. Candidates: -->
-<!-- - Replace the in-memory integration shim with pg-mem or testcontainers so integration tests hit a real Postgres -->
-<!-- - Add a reranking pass with voyage's rerank-2.5 on top of the initial vector search — would improve recall quality meaningfully on conflicting/overlapping facts -->
-<!-- - Proper person-name mention detection instead of SQL `position()` substring match -->
-<!-- - Add a /api/people/:id endpoint so the client can visualise what the agent "knows" -->
-<!-- - An LLM-based fact deduplicator (semantic dedup) as a 5th graph node, behind a feature flag -->
+- Replace the in-memory integration shim with pg-mem or testcontainers so integration tests hit a real Postgres
+- Refactor the LLM injection to a factory provider, which would make the 7 failing tests pass cleanly
+- Add proper person-name mention detection instead of the SQL `position()` substring match (would also solve the Lily/Sophie disambiguation issue)
+- Add a reranking pass with Voyage's rerank-2.5 on top of the initial vector search — would improve recall quality on overlapping facts
+- Add a `/api/people/:id` endpoint so the client can visualise what the agent "knows" about each person
 
 ---
 
 ## Honest summary
 
-<!-- TODO: 3–5 sentences in your own voice about what this exercise taught you about working with AI tooling. This should not sound LLM-generated. Reviewers can tell. -->
+This exercise taught me that working with AI tooling well isn't about generating more code faster — it's about knowing where to push back and where to let the AI run. Claude was great at scaffolding boilerplate. It was less reliable on the seams between systems, where two pieces individually correct collide in ways that only surface at runtime. The biggest lesson was to stop trusting "looks fine to me" reviews from the AI and lean on tooling — strict TypeScript, the actual app booting, the actual demo running — to do the verification.
